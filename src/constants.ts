@@ -13,3 +13,11 @@ export const DEFAULT_COLORS = [
 
 // 기본 색상
 export const DEFAULT_COLOR = "#F4A460";
+
+// V0 디자인 색상 팔레트 (16색)
+export const V0_COLORS = [
+  "#FACC15", "#22D3EE", "#F472B6", "#A78BFA",
+  "#4ADE80", "#FB923C", "#F87171", "#38BDF8",
+  "#E879F9", "#2DD4BF", "#FBBF24", "#A3E635",
+  "#FFFFFF", "#94A3B8", "#64748B", "#1E293B",
+] as const;

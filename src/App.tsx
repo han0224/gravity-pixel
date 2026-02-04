@@ -1,22 +1,17 @@
 import { useState, useRef, useEffect, useCallback } from "react";
-import {
-  Undo,
-  Redo,
-  Play,
-  Pause,
-  RefreshCw,
-  Eraser,
-  PaintBucket,
-  MousePointer2,
-  Square,
-} from "lucide-react";
+import { Waves, Eraser, PaintBucket, ToyBrick as Brick } from "lucide-react";
 import {
   GRID_SIZE,
   PIXEL_SIZE,
   DEFAULT_COLOR,
-  DEFAULT_COLORS,
+  V0_COLORS,
 } from "./constants";
-import type { BrushType, Cell } from "./types";
+import type { BrushType, Cell, Tool } from "./types";
+import Header from "./components/Header";
+import CanvasArea from "./components/CanvasArea";
+import ColorSidebar from "./components/ColorSidebar";
+import Toolbar from "./components/Toolbar";
+import StatusBar from "./components/StatusBar";
 
 const MAX_HISTORY = 20;
 
@@ -64,6 +59,8 @@ function App() {
   const [selectedColor, setSelectedColor] = useState<string>(DEFAULT_COLOR);
   const [lastFillType, setLastFillType] = useState<"sand" | "wall">("sand");
   const [isDrawing, setIsDrawing] = useState(false);
+  const [cursorPos, setCursorPos] = useState({ x: 0, y: 0 });
+  const [pixelCount, setPixelCount] = useState(0);
 
   // Refs
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -71,6 +68,14 @@ function App() {
   const animationFrameIdRef = useRef<number | null>(null);
   const historyStackRef = useRef<Cell[][][]>([]);
   const historyIndexRef = useRef<number>(-1);
+
+  // Tools 배열 정의 (V0 디자인 구조)
+  const tools: Tool[] = [
+    { id: "sand", label: "Sand", icon: Waves, shortcut: "S" },
+    { id: "wall", label: "Wall", icon: Brick, shortcut: "W" },
+    { id: "eraser", label: "Eraser", icon: Eraser, shortcut: "E" },
+    { id: "bucket", label: "Fill", icon: PaintBucket, shortcut: "F" },
+  ];
 
   // 그리드 초기화
   const initializeGrid = useCallback(() => {
@@ -84,6 +89,7 @@ function App() {
     gridRef.current = grid;
     historyStackRef.current = [];
     historyIndexRef.current = -1;
+    setPixelCount(0);
   }, []);
 
   // Canvas 렌더링 함수
@@ -103,6 +109,7 @@ function App() {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     // 그리드 렌더링
+    let count = 0;
     for (let y = 0; y < GRID_SIZE; y++) {
       if (!grid[y]) continue;
       for (let x = 0; x < GRID_SIZE; x++) {
@@ -116,6 +123,7 @@ function App() {
           ctx.globalAlpha = 0.98; // 약간의 투명도로 입자감 추가
           ctx.fillRect(pixelX, pixelY, PIXEL_SIZE, PIXEL_SIZE);
           ctx.globalAlpha = 1.0;
+          count++;
         } else if (cell.type === "WALL") {
           // Wall 렌더링 (테두리 효과로 벽돌/타일 느낌)
           ctx.fillStyle = cell.color;
@@ -139,9 +147,11 @@ function App() {
           ctx.moveTo(pixelX + 0.5, pixelY + 0.5);
           ctx.lineTo(pixelX + 0.5, pixelY + PIXEL_SIZE - 0.5);
           ctx.stroke();
+          count++;
         }
       }
     }
+    setPixelCount(count);
   }, []);
 
   // Falling Sand 물리 엔진
@@ -227,22 +237,29 @@ function App() {
     if (historyIndexRef.current > 0) {
       historyIndexRef.current--;
       const snapshot = historyStackRef.current[historyIndexRef.current];
-      gridRef.current = snapshot.map((row) => row.map((cell) => ({ ...cell })));
+      gridRef.current = snapshot.map((row) =>
+        row.map((cell) => ({ ...cell }))
+      );
       render();
     }
   }, [render]);
 
   const handleRedo = useCallback(() => {
-    if (historyIndexRef.current < historyStackRef.current.length - 1) {
+    if (
+      historyIndexRef.current < historyStackRef.current.length - 1
+    ) {
       historyIndexRef.current++;
       const snapshot = historyStackRef.current[historyIndexRef.current];
-      gridRef.current = snapshot.map((row) => row.map((cell) => ({ ...cell })));
+      gridRef.current = snapshot.map((row) =>
+        row.map((cell) => ({ ...cell }))
+      );
       render();
     }
   }, [render]);
 
   const canUndo = historyIndexRef.current > 0;
-  const canRedo = historyIndexRef.current < historyStackRef.current.length - 1;
+  const canRedo =
+    historyIndexRef.current < historyStackRef.current.length - 1;
 
   // 마우스 좌표를 그리드 좌표로 변환
   const getGridPosition = useCallback(
@@ -351,9 +368,10 @@ function App() {
 
   const handleMouseMove = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
-      if (isDrawing && brushType !== "bucket") {
-        const pos = getGridPosition(e.clientX, e.clientY);
-        if (pos) {
+      const pos = getGridPosition(e.clientX, e.clientY);
+      if (pos) {
+        setCursorPos({ x: pos[0], y: pos[1] });
+        if (isDrawing && brushType !== "bucket") {
           placePixel(pos[0], pos[1], brushType, selectedColor);
         }
       }
@@ -389,9 +407,53 @@ function App() {
     setIsPlaying((prev) => !prev);
   }, []);
 
+  // Tool 변경 핸들러
+  const handleToolChange = useCallback(
+    (tool: BrushType) => {
+      setBrushType(tool);
+      if (tool === "sand" || tool === "wall") {
+        setLastFillType(tool);
+      }
+    },
+    []
+  );
+
   // 키보드 단축키
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // 입력 필드에 포커스가 있으면 무시
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      ) {
+        return;
+      }
+
+      const key = e.key.toLowerCase();
+
+      // V0 디자인 단축키
+      switch (key) {
+        case "s":
+          setBrushType("sand");
+          setLastFillType("sand");
+          break;
+        case "w":
+          setBrushType("wall");
+          setLastFillType("wall");
+          break;
+        case "e":
+          setBrushType("eraser");
+          break;
+        case "f":
+          setBrushType("bucket");
+          break;
+        case " ":
+          e.preventDefault();
+          handlePlayPause();
+          break;
+      }
+
+      // 기존 Undo/Redo 단축키
       if ((e.ctrlKey || e.metaKey) && e.key === "z" && !e.shiftKey) {
         e.preventDefault();
         handleUndo();
@@ -406,7 +468,7 @@ function App() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handleUndo, handleRedo]);
+  }, [handleUndo, handleRedo, handlePlayPause]);
 
   // 초기화
   useEffect(() => {
@@ -447,147 +509,41 @@ function App() {
   }, [isPlaying, gameLoop]);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white overflow-hidden">
-      {/* Header */}
-      <header className="fixed top-0 left-0 right-0 z-50 bg-slate-900/95 backdrop-blur-sm border-b border-slate-800 shadow-lg">
-        <div className="container mx-auto px-4 py-3 flex items-center justify-between">
-          <h1 className="text-xl font-bold text-white">Gravity Pixel</h1>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={handleUndo}
-              disabled={!canUndo}
-              className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              title="Undo (Ctrl+Z / Cmd+Z)"
-            >
-              <Undo size={20} />
-            </button>
-            <button
-              onClick={handleRedo}
-              disabled={!canRedo}
-              className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              title="Redo (Ctrl+Y / Cmd+Y)"
-            >
-              <Redo size={20} />
-            </button>
-            <button
-              onClick={handleReset}
-              className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 transition-colors"
-              title="Reset"
-            >
-              <RefreshCw size={20} />
-            </button>
-            <button
-              onClick={handlePlayPause}
-              className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 transition-colors"
-              title={isPlaying ? "Pause" : "Play"}
-            >
-              {isPlaying ? <Pause size={20} /> : <Play size={20} />}
-            </button>
-          </div>
-        </div>
-      </header>
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col overflow-hidden">
+      <Header
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onReset={handleReset}
+        canUndo={canUndo}
+        canRedo={canRedo}
+      />
 
-      {/* Main Content - Canvas 중앙 배치 */}
-      <main className="flex items-center justify-center min-h-screen pt-16 pb-40">
-        <div className="relative">
-          <canvas
-            ref={canvasRef}
-            className="border border-slate-800 rounded-xl shadow-2xl cursor-crosshair bg-black"
-            onMouseDown={handleMouseDown}
-            onMouseMove={handleMouseMove}
-            onMouseUp={handleMouseUp}
-            onMouseLeave={handleMouseLeave}
-          />
-        </div>
+      <main className="flex-1 flex items-center justify-center gap-6 p-6 relative min-h-0 pb-24">
+        <CanvasArea
+          canvasRef={canvasRef}
+          isPlaying={isPlaying}
+          onPlayPause={handlePlayPause}
+          onMouseDown={handleMouseDown}
+          onMouseMove={handleMouseMove}
+          onMouseUp={handleMouseUp}
+          onMouseLeave={handleMouseLeave}
+          cursorPos={cursorPos}
+        />
+
+        <ColorSidebar
+          selectedColor={selectedColor}
+          onColorChange={setSelectedColor}
+          colors={V0_COLORS}
+        />
       </main>
 
-      {/* Floating Toolbar - 하단 중앙, 둥근 바 형태 */}
-      <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-slate-800/95 backdrop-blur-md rounded-2xl shadow-2xl border border-slate-700">
-        <div className="flex items-center gap-4 px-6 py-4">
-          {/* 도구 버튼 섹션 */}
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => {
-                setBrushType("sand");
-                setLastFillType("sand");
-              }}
-              className={`p-2.5 sm:p-3 rounded-lg transition-all ${
-                brushType === "sand"
-                  ? "bg-indigo-600 ring-2 ring-indigo-400"
-                  : "bg-slate-700 hover:bg-slate-600"
-              }`}
-              title="Sand"
-            >
-              <MousePointer2 size={20} />
-            </button>
-            <button
-              onClick={() => {
-                setBrushType("wall");
-                setLastFillType("wall");
-              }}
-              className={`p-2.5 sm:p-3 rounded-lg transition-all ${
-                brushType === "wall"
-                  ? "bg-indigo-600 ring-2 ring-indigo-400"
-                  : "bg-slate-700 hover:bg-slate-600"
-              }`}
-              title="Wall"
-            >
-              <Square size={20} />
-            </button>
-            <button
-              onClick={() => setBrushType("eraser")}
-              className={`p-2.5 sm:p-3 rounded-lg transition-all ${
-                brushType === "eraser"
-                  ? "bg-indigo-600 ring-2 ring-indigo-400"
-                  : "bg-slate-700 hover:bg-slate-600"
-              }`}
-              title="Eraser"
-            >
-              <Eraser size={20} />
-            </button>
-            <button
-              onClick={() => setBrushType("bucket")}
-              className={`p-2.5 sm:p-3 rounded-lg transition-all ${
-                brushType === "bucket"
-                  ? "bg-indigo-600 ring-2 ring-indigo-400"
-                  : "bg-slate-700 hover:bg-slate-600"
-              }`}
-              title="Bucket"
-            >
-              <PaintBucket size={20} />
-            </button>
-          </div>
+      <Toolbar
+        activeTool={brushType}
+        onToolChange={handleToolChange}
+        tools={tools}
+      />
 
-          {/* Divider */}
-          <div className="w-px h-10 bg-slate-700" />
-
-          {/* 색상 팔레트 섹션 */}
-          <div className="flex items-center gap-3">
-            <input
-              type="color"
-              value={selectedColor}
-              onChange={(e) => setSelectedColor(e.target.value)}
-              className="w-10 h-10 sm:w-12 sm:h-12 rounded border-2 border-slate-600 cursor-pointer"
-              title="Color Picker"
-            />
-            <div className="flex gap-2">
-              {DEFAULT_COLORS.map((color) => (
-                <button
-                  key={color}
-                  onClick={() => setSelectedColor(color)}
-                  className={`w-8 h-8 sm:w-10 sm:h-10 rounded border-2 transition-all ${
-                    selectedColor === color
-                      ? "border-white scale-110"
-                      : "border-slate-600 hover:border-slate-400"
-                  }`}
-                  style={{ backgroundColor: color }}
-                  title={color}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
+      <StatusBar activeTool={brushType} cursorPos={cursorPos} pixelCount={pixelCount} />
     </div>
   );
 }
